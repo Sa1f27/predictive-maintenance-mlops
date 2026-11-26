@@ -3,8 +3,8 @@
 Predicting failures of an engine component across a fleet of SCANIA trucks: when it will fail, how sure the model
 is, what the alert is worth in maintenance cost, and why it fired.
 
-> Version 2 is being rebuilt on real fleet data. Done so far: the verified data pipeline and the models. Next: live
-> streaming, monitoring and the dashboard.
+> Version 2 is being rebuilt on real fleet data. Done so far: the verified data pipeline, the models and the live
+> plant. Next: monitoring and retraining, then the dashboard.
 
 ## Results
 
@@ -89,6 +89,41 @@ download ──► validate ──► features
   point, has an unknown warning window; it is left out of classification training rather than labelled healthy.
 - **Fast.** The full dataset validates in about 10 seconds and the feature tables build in about 16 (Polars).
 
+## The live plant
+
+The held-out test trucks are replayed as a running fleet, end to end through the standards a German plant or fleet
+operator actually uses, and scored by the champion as their readouts arrive.
+
+```
+ fleet simulator         edge gateway            Unified Namespace          platform                digital twin
+ OPC UA server    ──►    OPC UA client    ──►    MQTT, Sparkplug B   ──►    FastAPI         ──►     Asset Administration
+ (IEC 62541)             subscribe + read        (Mosquitto)                score, store            Shell per truck
+ 40 real trucks          batched per cycle       spBv1.0/scania-fleet       TimescaleDB             (Eclipse BaSyx)
+```
+
+- **OPC UA at the machine.** The simulator exposes every truck as `Fleet/Truck_<id>` with its specification,
+  counters and histograms, and writes the time step last so a reader never sees half a readout.
+- **Sparkplug B on MQTT.** The gateway announces itself and each truck (NBIRTH, DBIRTH with the specification),
+  registers NDEATH as its last will, and publishes every readout as DDATA with a sequence number. Payloads use the
+  official Eclipse Tahu schema.
+- **Exactly-once effect on an at-least-once wire.** MQTT QoS 1 can deliver twice, so storing a readout is idempotent
+  (a per-truck advisory lock and an insert that skips a readout already stored). Replaying a whole run stores nothing
+  twice; repeats and sequence gaps are counted on `/health` instead of disappearing.
+- **Micro-batched scoring.** Every truck that reported within 250 ms is scored in one call: about 7 ms per truck in a
+  batch of 40, against 190 ms for one truck alone. A truck with several new readouts is scored once, on its latest
+  state.
+- **The same score online and offline.** Serving rebuilds features from raw stored readouts; a test checks that the
+  result equals the offline feature table's score on real test trucks. Serving loads an exported bundle, so it does
+  not need MLflow at run time.
+- **Digital twin.** Each truck is an Asset Administration Shell (IEC 63278) with a Specification and a Health
+  submodel: risk within 48 steps, the cost-optimal alert, the conformal window set, the window probabilities and the
+  top drivers. Updates are pushed through the standard AAS API v3, so any compliant repository works, not just BaSyx.
+- **Time series storage.** Readouts and predictions are TimescaleDB hypertables with retention policies (90 and 365
+  days by default).
+
+**Measured on this machine**, 40 trucks reporting every second: every truck's readouts arrived complete and in order
+up to its last recorded readout, with 0 sequence gaps, 0 duplicates and the scoring queue never above one batch.
+
 ## Run it
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
@@ -105,6 +140,18 @@ uv run predmaint ablation    # does each feature group earn its place?
 Browse runs and the model registry with `uv run mlflow ui --backend-store-uri sqlite:///data/mlflow/mlflow.db`.
 
 Or run the same steps as Dagster assets with lineage: `uv run dagster dev`, then open http://localhost:3000.
+
+Then the live plant, after `uv run predmaint export` (writes the champion bundle to `data/serving/champion`):
+
+```bash
+docker compose up -d                                   # TimescaleDB, Mosquitto, BaSyx
+PREDMAINT_MQTT_HOST=localhost PREDMAINT_AAS_URL=http://localhost:8081 uv run predmaint serve
+uv run predmaint simulate --trucks 40 --interval 1.0   # OPC UA server on port 4840
+uv run predmaint gateway                               # OPC UA to Sparkplug B
+```
+
+Or everything in containers: `docker compose --profile plant up -d --build`. The API is at http://localhost:8010
+(interactive docs at `/docs`), the twins at http://localhost:8081/shells.
 
 Checks: `uv run pytest`, `uv run ruff check .`, `uv run mypy`.
 

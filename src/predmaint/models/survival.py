@@ -185,8 +185,10 @@ class HazardModel:
     def hazards(self, table: pl.DataFrame) -> Floats:
         assert self.booster is not None, "fit first"
         out = np.empty((table.height, len(INTERVALS)))
+        # Build the frame once and only change the interval column: conversion dominates for small batches.
+        frame = to_pandas(table.with_columns(pl.lit(0, dtype=pl.Int32).alias("interval")), self.columns)
         for j in range(len(INTERVALS)):
-            frame = to_pandas(table.with_columns(pl.lit(j, dtype=pl.Int32).alias("interval")), self.columns)
+            frame["interval"] = np.int32(j)
             out[:, j] = np.asarray(self.booster.predict(frame), dtype=np.float64)
         return out
 

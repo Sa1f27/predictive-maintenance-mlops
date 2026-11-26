@@ -20,3 +20,18 @@ jobs:
         run: uv run mypy
       - name: Tests
         run: uv run pytest
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build -t predmaint:2 .
+      - name: Smoke test
+        # The CLI starts, and the serving, edge and twin modules import with the image's dependencies alone.
+        run: |
+          docker run --rm predmaint:2 --help
+          docker run --rm --entrypoint python predmaint:2 -c \
+            "import predmaint.serving.api, predmaint.edge.gateway, predmaint.edge.simulator, predmaint.twin.aas"
+      - name: Compose file
+        run: docker compose --profile plant config -q

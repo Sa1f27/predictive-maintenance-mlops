@@ -6,15 +6,21 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+  "aiomqtt>=2.5.1",
+  "asyncua>=2.1.0",
   "dagster>=1.13.31",
   "dagster-webserver>=1.13.31",
   "duckdb>=2.0.1",
+  "fastapi>=0.165.0",
   "httpx>=0.28.1",
   "joblib>=1.5",
   "lightgbm>=4.7.0",
   "mlflow>=3.18.0",
   "pandera[polars]>=0.36.0",
   "polars>=2.2.0",
+  "prometheus-client>=0.26.0",
+  "protobuf>=6",
+  "psycopg[binary,pool]>=3.3.9",
   "pyarrow>=26.0.1",
   "pydantic>=2.14.4",
   "pydantic-settings>=2.16.3",
@@ -23,6 +29,7 @@ dependencies = [
   "scikit-survival>=0.28.0",
   "truststore>=0.10.5",
   "typer>=0.29.3",
+  "uvicorn[standard]>=0.54.0",
   "xgboost>=3.4.1",
 ]
 
@@ -52,6 +59,8 @@ module_name = "predmaint.pipeline.definitions"
 line-length = 120
 target-version = "py313"
 src = ["src", "tests"]
+# Generated from the official Sparkplug B schema; not hand-written.
+extend-exclude = ["src/predmaint/uns/sparkplug_b_pb2.py", "src/predmaint/uns/sparkplug_b_pb2.pyi"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "N"]
@@ -72,8 +81,16 @@ packages = ["predmaint"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["dagster.*", "pandera.*", "sklearn.*", "sksurv.*", "joblib.*"]
+module = ["dagster.*", "pandera.*", "sklearn.*", "sksurv.*", "joblib.*", "asyncua.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["asyncua.*"]
+implicit_reexport = true
+
+[[tool.mypy.overrides]]
+module = ["predmaint.uns.sparkplug_b_pb2"]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

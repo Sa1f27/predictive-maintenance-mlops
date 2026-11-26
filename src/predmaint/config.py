@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="PREDMAINT_", env_file=".env", extra="ignore")
 
     data_dir: Path = ROOT / "data"
+    database_url: str = "postgresql://predmaint:predmaint@localhost:5432/predmaint"
+    mqtt_host: str | None = None  # set to start the Unified Namespace consumer
+    mqtt_port: int = 1883
+    aas_url: str | None = None  # an AAS API v3 repository (BaSyx: http://localhost:8081) to keep the twins current
+    readout_retention_days: int = 90
+    prediction_retention_days: int = 365
 
     @property
     def raw_dir(self) -> Path:

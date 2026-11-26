@@ -1,0 +1,72 @@
+# The live plant.
+#   docker compose up -d                        infrastructure only, for running the Python services locally
+#   docker compose --profile plant up -d        everything: simulator, gateway and platform as containers too
+# The plant profile mounts ./data: run `predmaint prepare` and `predmaint export` first.
+name: predmaint
+
+x-app: &app
+  build: .
+  image: predmaint:2
+  restart: on-failure
+  profiles: [plant]
+
+services:
+  timescaledb:
+    image: timescale/timescaledb:2.31.2-pg18
+    environment:
+      POSTGRES_USER: predmaint
+      POSTGRES_PASSWORD: predmaint
+      POSTGRES_DB: predmaint
+    ports: ["5432:5432"]
+    volumes: [timescale:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U predmaint -d predmaint"]
+      interval: 5s
+      retries: 20
+
+  broker:
+    image: eclipse-mosquitto:2.1.4-alpine
+    ports: ["1883:1883"]
+    volumes: ["./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
+
+  aas:
+    image: eclipsebasyx/aas-environment:2.0.0-milestone-17
+    ports: ["8081:8081"]
+    environment:
+      BASYX_BACKEND: InMemory
+      BASYX_CORS_ALLOWED_ORIGINS: "*"
+      BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+
+  platform:
+    <<: *app
+    command: ["serve", "--host", "0.0.0.0"]
+    ports: ["8010:8010"]
+    environment:
+      PREDMAINT_DATABASE_URL: postgresql://predmaint:predmaint@timescaledb:5432/predmaint
+      PREDMAINT_MQTT_HOST: broker
+      PREDMAINT_AAS_URL: http://aas:8081
+    volumes: ["./data/serving:/data/serving:ro"]
+    depends_on:
+      timescaledb: {condition: service_healthy}
+      broker: {condition: service_started}
+      aas: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/health')"]
+      interval: 10s
+      retries: 12
+
+  simulator:
+    <<: *app
+    command: ["simulate", "--trucks", "40", "--interval", "1.0"]
+    ports: ["4840:4840"]
+    volumes: ["./data/processed:/data/processed:ro"]
+
+  gateway:
+    <<: *app
+    command: ["gateway", "--opcua", "opc.tcp://simulator:4840/predmaint/", "--mqtt-host", "broker"]
+    depends_on:
+      simulator: {condition: service_started}
+      platform: {condition: service_healthy}
+
+volumes:
+  timescale:
