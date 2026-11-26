@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 
+from predmaint.monitoring import metrics
 from predmaint.serving.predictor import Score
 
 log = logging.getLogger(__name__)
@@ -166,8 +167,10 @@ class TwinPublisher:
             results = [exc]
         failed = [r for r in results if isinstance(r, BaseException)]
         self.pushed += len(results) - len(failed)
+        metrics.TWIN_PUSHES.inc(len(results) - len(failed))
         if failed:
             self.failures += len(failed)
+            metrics.TWIN_FAILURES.inc(len(failed))
             log.warning("AAS repository rejected %s of %s updates: %s", len(failed), len(batch), failed[0])
             for vehicle_id, item in batch.items():  # keep them for the next round unless a newer score arrived
                 self._latest.setdefault(vehicle_id, item)

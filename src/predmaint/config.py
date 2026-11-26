@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://predmaint:predmaint@localhost:5432/predmaint"
     mqtt_host: str | None = None  # set to start the Unified Namespace consumer
     mqtt_port: int = 1883
+    platform_url: str = "http://localhost:8010"  # where the retraining sensor reads the drift verdict
     aas_url: str | None = None  # an AAS API v3 repository (BaSyx: http://localhost:8081) to keep the twins current
     readout_retention_days: int = 90
     prediction_retention_days: int = 365

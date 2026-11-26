@@ -8,31 +8,56 @@ import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import joblib
 import mlflow
 import numpy as np
 import polars as pl
 
+from predmaint.config import settings
 from predmaint.data.schema import SENSOR_COLUMNS, SPEC_COLUMNS
 from predmaint.features.build import at_last_readout, readout_features, with_specifications
 from predmaint.models import registry
 from predmaint.models.conformal import ConformalSets
 from predmaint.models.costs import decide
+from predmaint.models.data import load
 from predmaint.models.explain import contributions
 from predmaint.models.survival import HazardModel, WindowModel
+from predmaint.monitoring.drift import build_reference
 
 TOP_DRIVERS = 5
+REFERENCE_ROWS = 20_000
+
+
+def monitored_features(model: WindowModel) -> list[str]:
+    """The numeric features a model actually uses: what drift monitoring watches."""
+    columns: list[str] = getattr(model, "columns", [])
+    return [c for c in columns if c not in SPEC_COLUMNS and c != "interval"]
+
+
+def reference_profile(model: WindowModel, seed: int = 0) -> dict[str, Any]:
+    """Drift reference from the training holdout: trucks the model never saw, at random points in their life."""
+    holdout = load(settings.data_dir / "features").holdout
+    sample = holdout.sample(min(REFERENCE_ROWS, holdout.height), seed=seed)
+    risk = 1.0 - model.window_probs(sample)[:, 0]
+    return build_reference(sample, monitored_features(model), risk)
 
 
 def export_bundle(dest: Path, alias: str = "champion") -> Path:
-    """Copy the registered model with this alias into a self-contained serving bundle at `dest`."""
+    """
+    Copy the registered model with this alias into a self-contained serving bundle at `dest`: the model, its
+    conformal thresholds, its drift reference and its version. The version file is written last, because serving
+    watches it to hot-reload: a reader never sees a new version with old files.
+    """
     registry.configure()
     source = Path(mlflow.artifacts.download_artifacts(f"models:/{registry.MODEL_NAME}@{alias}")) / "artifacts"
     version = mlflow.MlflowClient().get_model_version_by_alias(registry.MODEL_NAME, alias).version
     dest.mkdir(parents=True, exist_ok=True)
     for name in ("model.joblib", "conformal.json"):
         shutil.copy2(source / name, dest / name)
+    reference = reference_profile(joblib.load(dest / "model.joblib"))
+    (dest / "reference.json").write_text(json.dumps(reference))
     (dest / "version.txt").write_text(str(version))
     return dest
 
@@ -65,15 +90,18 @@ class Predictor:
     model: WindowModel
     conformal: ConformalSets
     version: str
+    reference: dict[str, Any] | None = None
 
     @classmethod
     def from_dir(cls, bundle: Path) -> "Predictor":
-        """Load an exported bundle: model.joblib, conformal.json and version.txt. No MLflow needed at serving time."""
+        """Load an exported bundle. No MLflow needed at serving time."""
         thresholds = json.loads((bundle / "conformal.json").read_text())
+        reference = bundle / "reference.json"
         return cls(
             model=joblib.load(bundle / "model.joblib"),
             conformal=ConformalSets(alpha=thresholds["alpha"], thresholds=np.array(thresholds["thresholds"])),
             version=(bundle / "version.txt").read_text().strip(),
+            reference=json.loads(reference.read_text()) if reference.exists() else None,
         )
 
     @classmethod
@@ -87,11 +115,19 @@ class Predictor:
         return with_specifications(latest, specs.select("vehicle_id", *SPEC_COLUMNS).lazy()).collect()
 
     def score(self, readouts: pl.DataFrame, specs: pl.DataFrame) -> list[Score]:
-        table = self.features(readouts, specs).sort("vehicle_id")
+        return self.assess(self.features(readouts, specs))
+
+    def assess(self, table: pl.DataFrame, explain: bool = True) -> list[Score]:
+        """
+        Score a feature table, one row per vehicle. Split from `features` so two models can share one build.
+        Without `explain`, no drivers are computed: a shadow model's drivers are never shown, and TreeSHAP costs
+        about as much as the prediction itself.
+        """
+        table = table.sort("vehicle_id")
         probs = self.model.window_probs(table)
         alerts = decide(probs)
         sets = self.conformal.predict(probs)
-        drivers = self._drivers(table)
+        drivers = self._drivers(table) if explain else [[] for _ in range(table.height)]
         return [
             Score(
                 vehicle_id=int(table["vehicle_id"][i]),

@@ -44,8 +44,33 @@ CREATE TABLE IF NOT EXISTS predictions (
     drivers       jsonb NOT NULL
 );
 SELECT create_hypertable('predictions', by_range('scored_at'), if_not_exists => TRUE);
+-- champion predictions drive alerts; challenger predictions are the shadow record for promotion
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'champion';
 CREATE INDEX IF NOT EXISTS predictions_vehicle_time ON predictions (vehicle_id, scored_at DESC);
+CREATE INDEX IF NOT EXISTS predictions_role_step ON predictions (role, vehicle_id, time_step);
 """
+
+# A challenger against the champion on the same assessments: the evidence for promotion.
+SHADOW_SUMMARY = """
+SELECT count(*) AS assessments,
+       avg((c.alert_window = s.alert_window)::int) AS alert_agreement,
+       avg(abs(c.risk_48 - s.risk_48)) AS mean_risk_gap,
+       avg((s.alert_window > 0)::int) - avg((c.alert_window > 0)::int) AS alert_rate_change
+FROM predictions s
+JOIN predictions c ON c.vehicle_id = s.vehicle_id AND c.time_step = s.time_step AND c.role = 'champion'
+WHERE s.role = 'challenger' AND s.model_version = %s
+"""
+
+
+def shadow_row(row: dict[str, Any] | None) -> dict[str, Any]:
+    row = row or {}
+    return {
+        "assessments": int(row.get("assessments") or 0),
+        **{
+            k: None if row.get(k) is None else float(row[k])
+            for k in ("alert_agreement", "mean_risk_gap", "alert_rate_change")
+        },
+    }
 
 
 class Store:
@@ -91,7 +116,8 @@ class Store:
         async with self.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """SELECT vehicle_id, time_step, window_probs, alert_window, window_set, risk_48, drivers
-                   FROM predictions WHERE vehicle_id = %s AND time_step = %s ORDER BY scored_at DESC LIMIT 1""",
+                   FROM predictions WHERE vehicle_id = %s AND time_step = %s AND role = 'champion'
+                   ORDER BY scored_at DESC LIMIT 1""",
                 (vehicle_id, time_step),
             )
             row = await cur.fetchone()
@@ -109,17 +135,14 @@ class Store:
             rows = await cur.fetchall()
             await cur.execute("SELECT vehicle_id, specs FROM vehicles WHERE vehicle_id = ANY(%s)", (vehicle_ids,))
             spec_rows = await cur.fetchall()
+        # The sensor array becomes one list column, split into columns by Polars rather than row by row in Python.
         readouts = pl.DataFrame(
-            {
-                "vehicle_id": [r[0] for r in rows],
-                "time_step": [r[1] for r in rows],
-                **{c: [r[2][i] for r in rows] for i, c in enumerate(SENSOR_COLUMNS)},
-            },
-            schema_overrides={
-                "vehicle_id": pl.Int64,
-                "time_step": pl.Float64,
-                **dict.fromkeys(SENSOR_COLUMNS, pl.Float64),
-            },
+            {"vehicle_id": [r[0] for r in rows], "time_step": [r[1] for r in rows], "sensors": [r[2] for r in rows]},
+            schema={"vehicle_id": pl.Int64, "time_step": pl.Float64, "sensors": pl.List(pl.Float64)},
+        ).select(
+            "vehicle_id",
+            "time_step",
+            *(pl.col("sensors").list.get(i).alias(c) for i, c in enumerate(SENSOR_COLUMNS)),
         )
         specs = pl.DataFrame(
             {"vehicle_id": [r[0] for r in spec_rows], **{c: [r[1][c] for r in spec_rows] for c in SPEC_COLUMNS}},
@@ -127,17 +150,18 @@ class Store:
         )
         return readouts, specs
 
-    async def add_predictions(self, scores: list[Score], model_version: str) -> None:
+    async def add_predictions(self, scores: list[Score], model_version: str, role: str = "champion") -> None:
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.executemany(
-                """INSERT INTO predictions (vehicle_id, time_step, model_version, window_probs, alert_window,
+                """INSERT INTO predictions (vehicle_id, time_step, model_version, role, window_probs, alert_window,
                                             window_set, risk_48, drivers)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 [
                     (
                         s.vehicle_id,
                         s.time_step,
                         model_version,
+                        role,
                         s.window_probs,
                         s.alert_window,
                         s.window_set,
@@ -148,51 +172,6 @@ class Store:
                 ],
             )
 
-    async def history(self, vehicle_id: int) -> tuple[pl.DataFrame, pl.DataFrame]:
-        """The vehicle's readouts (one row per time step, latest arrival wins) and its specification."""
-        async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                "SELECT time_step, sensors FROM readouts WHERE vehicle_id = %s ORDER BY time_step",
-                (vehicle_id,),
-            )
-            rows = await cur.fetchall()
-            await cur.execute("SELECT specs FROM vehicles WHERE vehicle_id = %s", (vehicle_id,))
-            spec_row = await cur.fetchone()
-        if not rows or spec_row is None:
-            raise LookupError(f"vehicle {vehicle_id} has no readouts or no specification yet")
-        readouts = pl.DataFrame(
-            {
-                "vehicle_id": [vehicle_id] * len(rows),
-                "time_step": [r[0] for r in rows],
-                **{c: [r[1][i] for r in rows] for i, c in enumerate(SENSOR_COLUMNS)},
-            },
-            schema_overrides={
-                "vehicle_id": pl.Int64,
-                "time_step": pl.Float64,
-                **dict.fromkeys(SENSOR_COLUMNS, pl.Float64),
-            },
-        )
-        specs = pl.DataFrame({"vehicle_id": [vehicle_id], **{c: [spec_row[0][c]] for c in SPEC_COLUMNS}})
-        return readouts, specs
-
-    async def add_prediction(self, score: Score, model_version: str) -> None:
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                """INSERT INTO predictions (vehicle_id, time_step, model_version, window_probs, alert_window,
-                                            window_set, risk_48, drivers)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                (
-                    score.vehicle_id,
-                    score.time_step,
-                    model_version,
-                    score.window_probs,
-                    score.alert_window,
-                    score.window_set,
-                    score.risk_48,
-                    Jsonb([asdict(d) for d in score.drivers]),
-                ),
-            )
-
     async def fleet(self) -> list[dict[str, Any]]:
         """Every vehicle with its latest prediction, riskiest first."""
         async with self.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -201,11 +180,17 @@ class Store:
                           p.window_probs, p.alert_window, p.window_set, p.risk_48
                    FROM vehicles v
                    LEFT JOIN LATERAL (
-                       SELECT * FROM predictions WHERE vehicle_id = v.vehicle_id ORDER BY scored_at DESC LIMIT 1
+                       SELECT * FROM predictions WHERE vehicle_id = v.vehicle_id AND role = 'champion'
+                       ORDER BY scored_at DESC LIMIT 1
                    ) p ON TRUE
                    ORDER BY p.risk_48 DESC NULLS LAST, v.vehicle_id"""
             )
             return list(await cur.fetchall())
+
+    async def shadow_summary(self, challenger_version: str) -> dict[str, Any]:
+        async with self.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(SHADOW_SUMMARY, (challenger_version,))
+            return shadow_row(await cur.fetchone())
 
     async def specs(self, vehicle_ids: list[int]) -> dict[int, dict[str, str]]:
         async with self.pool.connection() as conn, conn.cursor() as cur:
@@ -220,7 +205,7 @@ class Store:
                 return None
             await cur.execute(
                 """SELECT time_step, scored_at, model_version, window_probs, alert_window, window_set, risk_48, drivers
-                   FROM predictions WHERE vehicle_id = %s ORDER BY scored_at""",
+                   FROM predictions WHERE vehicle_id = %s AND role = 'champion' ORDER BY scored_at""",
                 (vehicle_id,),
             )
             info["predictions"] = list(await cur.fetchall())

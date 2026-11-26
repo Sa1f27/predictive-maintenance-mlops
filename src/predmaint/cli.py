@@ -78,6 +78,70 @@ def export(alias: str = "champion") -> None:
 
 
 @app.command()
+def skew() -> None:
+    """How far the validation and test trucks sit from the training reference (PSI per feature and on the output)."""
+    import polars as pl
+
+    from predmaint.monitoring.drift import SIGNIFICANT
+    from predmaint.monitoring.skew import split_skew
+    from predmaint.serving.predictor import Predictor
+
+    table = split_skew(Predictor.from_dir(settings.data_dir / "serving" / "champion"), settings.data_dir / "features")
+    out = settings.data_dir / "reports" / "split_skew.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.write_csv(out)
+    for split in ("validation", "test"):
+        shifted = table.filter(pl.col(f"psi_{split}") >= SIGNIFICANT).height
+        typer.echo(f"{split}: {shifted} of {table.height} variables shifted significantly (PSI >= {SIGNIFICANT})")
+    for row in table.head(12).iter_rows(named=True):
+        typer.echo(f"  {row['variable']:22s} test {row['psi_test']:6.2f}   validation {row['psi_validation']:6.2f}")
+    typer.echo(f"written to {out}")
+
+
+@app.command("onnx-eval")
+def onnx_eval() -> None:
+    """Compare the champion under ONNX Runtime with LightGBM: alert parity and latency (needs `--group onnx`)."""
+    from predmaint.models.onnx_eval import evaluate
+
+    r = evaluate()
+    typer.echo(f"validation trucks: {r.rows}")
+    typer.echo(f"largest window probability gap: {r.max_prob_gap:.2e}")
+    typer.echo(f"same cost-optimal alert: {r.alert_agreement:.2%}")
+    typer.echo(
+        f"40-truck batch, 4 hazard intervals: LightGBM {r.lightgbm_ms_batch:.1f} ms, ONNX {r.onnx_ms_batch:.1f} ms"
+    )
+    typer.echo(f"all {r.rows} trucks: LightGBM {r.lightgbm_ms_all:.0f} ms, ONNX {r.onnx_ms_all:.0f} ms")
+
+
+@app.command()
+def promote(dry_run: bool = False) -> None:
+    """Promote the challenger if it passes the gate: lower validation cost, enough shadow evidence, workshop load."""
+    from predmaint.models import promotion
+
+    evidence = promotion.gather()
+    decision = promotion.decide(evidence)
+    typer.echo(f"challenger version {evidence.challenger} against champion version {evidence.champion}")
+    for reason in decision.reasons:
+        typer.echo(f"  - {reason}")
+    if not decision.promote:
+        typer.echo("not promoted")
+        raise typer.Exit(1)
+    if dry_run:
+        typer.echo("passes the gate (dry run: nothing changed)")
+        return
+    promotion.promote(evidence)
+    typer.echo(f"promoted: version {evidence.challenger} is champion, {evidence.champion} kept as previous")
+
+
+@app.command()
+def rollback() -> None:
+    """Put the previous champion back in service; serving reloads it within seconds."""
+    from predmaint.models import promotion
+
+    typer.echo(f"champion is version {promotion.rollback()} again")
+
+
+@app.command()
 def serve(host: str = "127.0.0.1", port: int = 8010) -> None:
     """Run the API (and the Unified Namespace consumer when PREDMAINT_MQTT_HOST is set)."""
     import asyncio
@@ -104,11 +168,24 @@ def _run_async(coro: Any) -> None:
 
 
 @app.command()
-def simulate(trucks: int = 40, interval: float = 1.0) -> None:
-    """Run the fleet simulator: an OPC UA server replaying held-out test trucks."""
+def simulate(
+    *,
+    trucks: int = 40,
+    interval: float = 1.0,
+    drift_after: int | None = None,
+    drift_sensor: str = "666_0",
+    drift_factor: float = 1.5,
+    stagger: int = 0,
+) -> None:
+    """
+    Run the fleet simulator: an OPC UA server replaying held-out test trucks. With --drift-after N, from tick N on
+    one counter is recalibrated across the fleet (it counts --drift-factor times faster), for drift monitoring.
+    With --stagger N, trucks come online at random over the first N ticks, so the fleet holds every age.
+    """
     from predmaint.edge import simulator
 
-    _run_async(simulator.run(trucks, interval))
+    drift = simulator.Drift(drift_sensor, drift_factor, drift_after) if drift_after is not None else None
+    _run_async(simulator.run(trucks, interval, drift, stagger))
 
 
 @app.command()

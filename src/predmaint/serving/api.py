@@ -11,11 +11,14 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
 from predmaint.config import settings
 from predmaint.data.schema import SENSOR_COLUMNS, SPEC_COLUMNS
+from predmaint.monitoring.report import render
 from predmaint.serving.platform import Platform
 from predmaint.serving.predictor import Predictor
 from predmaint.serving.store import Store, to_json
@@ -37,10 +40,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await pool.open(wait=True, timeout=30)
     store = Store(pool)
     await store.migrate(settings.readout_retention_days, settings.prediction_retention_days)
-    predictor = await asyncio.to_thread(Predictor.from_dir, settings.data_dir / "serving" / "champion")
-    platform = Platform(store, predictor)
+    serving = settings.data_dir / "serving"
+    predictor = await asyncio.to_thread(Predictor.from_dir, serving / "champion")
+    challenger = None
+    if (serving / "challenger" / "version.txt").exists():
+        challenger = await asyncio.to_thread(Predictor.from_dir, serving / "challenger")
+        if challenger.version == predictor.version:
+            challenger = None
+    platform = Platform(store, predictor, challenger)
     app.state.platform = platform
-    tasks = [asyncio.create_task(platform.run_scorer())]
+    tasks = [
+        asyncio.create_task(platform.run_scorer()),
+        asyncio.create_task(platform.watch_models(serving)),
+        asyncio.create_task(platform.run_drift()),
+    ]
     if settings.mqtt_host:
         tasks.append(asyncio.create_task(platform.consume(settings.mqtt_host, settings.mqtt_port)))
     app.state.twin = None
@@ -83,6 +96,39 @@ async def health() -> dict[str, Any]:
         "queued": platform.queued,
         "twin": {"pushed": twin.pushed, "failures": twin.failures} if (twin := app.state.twin) else None,
     }
+
+
+@app.get("/metrics", include_in_schema=False)
+async def prometheus_metrics() -> Response:
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.get("/models")
+async def models() -> dict[str, Any]:
+    """The models in service and, when a challenger runs in shadow, how it compares with the champion so far."""
+    platform = _platform()
+    challenger = platform.challenger
+    return {
+        "champion": platform.predictor.version,
+        "challenger": challenger.version if challenger else None,
+        "shadow": await platform.store.shadow_summary(challenger.version) if challenger else None,
+    }
+
+
+@app.get("/monitoring/drift")
+async def drift() -> dict[str, Any]:
+    monitor = _platform().monitor
+    if monitor is None:
+        raise HTTPException(503, "the champion bundle has no drift reference; re-export it with predmaint export")
+    return (await asyncio.to_thread(monitor.status)).as_dict()
+
+
+@app.get("/monitoring/report", response_class=HTMLResponse)
+async def drift_report() -> str:
+    platform = _platform()
+    if platform.monitor is None:
+        raise HTTPException(503, "the champion bundle has no drift reference; re-export it with predmaint export")
+    return await asyncio.to_thread(render, platform.monitor, platform.predictor.version)
 
 
 @app.get("/fleet")

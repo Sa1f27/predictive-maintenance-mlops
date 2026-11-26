@@ -1,5 +1,5 @@
 # The live plant.
-#   docker compose up -d                        infrastructure only, for running the Python services locally
+#   docker compose up -d                        infrastructure and monitoring, for running the Python services locally
 #   docker compose --profile plant up -d        everything: simulator, gateway and platform as containers too
 # The plant profile mounts ./data: run `predmaint prepare` and `predmaint export` first.
 name: predmaint
@@ -36,6 +36,26 @@ services:
       BASYX_BACKEND: InMemory
       BASYX_CORS_ALLOWED_ORIGINS: "*"
       BASYX_CORS_ALLOWED_METHODS: GET,POST,PATCH,DELETE,PUT,OPTIONS,HEAD
+
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    ports: ["9090:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]  # Docker Desktop has it; Linux needs it mapped
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+
+  grafana:
+    image: grafana/grafana:13.2.7
+    ports: ["3001:3000"]  # 3000 is Dagster's
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"  # local demo: open without a login, read-only
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/predmaint.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus, timescaledb]
 
   platform:
     <<: *app

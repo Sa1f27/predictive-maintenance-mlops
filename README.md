@@ -3,8 +3,8 @@
 Predicting failures of an engine component across a fleet of SCANIA trucks: when it will fail, how sure the model
 is, what the alert is worth in maintenance cost, and why it fired.
 
-> Version 2 is being rebuilt on real fleet data. Done so far: the verified data pipeline, the models and the live
-> plant. Next: monitoring and retraining, then the dashboard.
+> Version 2 is being rebuilt on real fleet data. Done so far: the verified data pipeline, the models, the live
+> plant, and monitoring with a gated retraining loop. Next: a maintenance copilot, then the dashboard.
 
 ## Results
 
@@ -40,6 +40,12 @@ The model was chosen on SCANIA's validation set; the test set was scored once an
 - **The model is better at "at risk" than at "exactly when".** Conformal sets at 90% average 3.4 of the 5 windows,
   and coverage on the rarest windows is loose (0.78 to 0.97 per window) with only 14 to 76 failing trucks per window
   to calibrate on.
+- **The three published splits are not one population.** Against the training trucks, 20 of 87 monitored
+  variables shift significantly (PSI above 0.25) in the test trucks and 16 in the validation trucks, led by
+  histogram load rates: `h397_rate` reaches a PSI of 3.0 on test and 5.6 on validation, and the model's own risk
+  output shifts by 0.46 and 1.02. By the last readout the median histogram 397 total is about 1.4 times the
+  training median on test trucks and 3 times on validation trucks, at shorter observed ages. The test saving above
+  is measured on these shifted trucks, so it already includes the effect; `predmaint skew` reproduces the table.
 
 ## How the models work
 
@@ -52,9 +58,10 @@ The model was chosen on SCANIA's validation set; the test set was scored once an
 - **Prediction sets with a coverage guarantee.** Class-conditional split conformal prediction, calibrated on the
   validation trucks, returns the set of windows that contains the true one with 90% probability.
 - **Explanations.** Exact TreeSHAP contributions from LightGBM for every truck's imminent-failure risk.
-- **MLflow registry with champion and challenger.** `predmaint train` compares all four models, registers the best
-  on validation cost, and promotes it to `champion` only if it beats the current champion; otherwise it becomes the
-  `challenger`. The registered model returns window probabilities, the alert and the conformal set in one call.
+- **MLflow registry with champion and challenger.** `predmaint train` compares all four models and registers the
+  best on validation cost. The first model becomes `champion`; every later one becomes `challenger` and has to earn
+  promotion (see below). The registered model returns window probabilities, the alert and the conformal set in one
+  call.
 
 ## The data
 
@@ -109,9 +116,9 @@ operator actually uses, and scored by the champion as their readouts arrive.
 - **Exactly-once effect on an at-least-once wire.** MQTT QoS 1 can deliver twice, so storing a readout is idempotent
   (a per-truck advisory lock and an insert that skips a readout already stored). Replaying a whole run stores nothing
   twice; repeats and sequence gaps are counted on `/health` instead of disappearing.
-- **Micro-batched scoring.** Every truck that reported within 250 ms is scored in one call: about 7 ms per truck in a
-  batch of 40, against 190 ms for one truck alone. A truck with several new readouts is scored once, on its latest
-  state.
+- **Micro-batched scoring.** Every truck that reported within 250 ms is scored in one call, which shares the fixed
+  cost of building features: about 7 ms per truck in a batch of 40, against 190 ms for one truck alone. A truck with
+  several new readouts is scored once, on its latest state.
 - **The same score online and offline.** Serving rebuilds features from raw stored readouts; a test checks that the
   result equals the offline feature table's score on real test trucks. Serving loads an exported bundle, so it does
   not need MLflow at run time.
@@ -123,6 +130,52 @@ operator actually uses, and scored by the champion as their readouts arrive.
 
 **Measured on this machine**, 40 trucks reporting every second: every truck's readouts arrived complete and in order
 up to its last recorded readout, with 0 sequence gaps, 0 duplicates and the scoring queue never above one batch.
+
+## Monitoring and the model lifecycle
+
+```
+ platform ──► /metrics ──► Prometheus ──► Grafana dashboard, alert rules
+    │
+    ├─► drift monitor (PSI against the training holdout, in the serving bundle)
+    │       │ "drift"
+    │       ▼
+    │   Dagster sensor ──► retrain job ──► MLflow: new challenger ──► exported bundle
+    │                                                                    │ hot reload
+    └─◄─────────────── challenger scored in shadow on the same rows ◄────┘
+                               │
+                       predmaint promote (gate) ──► champion, old one kept as `previous`
+```
+
+- **Drift against what the model was evaluated on.** Each serving bundle carries a reference profile built from
+  20,000 holdout cut points: decile edges for the 86 numeric features the model uses, and for its risk output.
+  Live, the last 2,000 scored rows are compared with it by PSI every 10 seconds.
+- **Two verdicts, two actions.** *Feature shift*: a few features moved while the fleet and the model output did
+  not, which points at a sensor or the data pipeline, so it raises an alert to investigate and never retrains
+  (retraining on a broken sensor teaches the model the fault). *Drift*: a fifth of the features or the model output
+  moved, so the population has changed and a Dagster sensor starts the retraining job, at most once a day.
+- **What it found.** Replaying the test trucks, the live monitor reported drift from the first minute, led by
+  `h397_rate`, `h167_rate` and `h459_rate`: the same features, at similar magnitudes, as the offline split analysis
+  above, reached independently from live readouts. That agreement is the check that the monitor measures the data
+  and not the replay.
+- **Shadow before promotion.** A new challenger is exported and hot-reloaded by serving without a restart, then
+  scored on the very same feature rows as the champion and stored under its own role. `predmaint promote` passes
+  only if the challenger has a lower validation cost, at least 500 shadow assessments, and does not raise the share
+  of trucks sent to the workshop by more than 5 points. A retrain on unchanged data (version 2, identical to the
+  champion: 3,254 shadow assessments, 100% alert agreement) is correctly refused for not being better.
+- **Prometheus and Grafana.** Ingest, scoring latency, queue, alerts per warning window, shadow agreement, drift
+  per feature and twin updates as metrics; seven alert rules (drift, feature shift, sequence gaps, backlog, slow
+  scoring, failing twin updates, platform down); a provisioned dashboard that reads Prometheus and TimescaleDB.
+- **ONNX, measured and not adopted.** `predmaint onnx-eval` runs the champion through ONNX Runtime on all 5,046
+  validation trucks. It is faster in bulk (about 160 ms against 180 to 195 ms) but slower at the live batch size
+  (5 to 9 ms against 3 ms for 40 trucks), and ONNX trees compare in 32-bit floats, which moves probabilities by up
+  to 0.029 and changes one truck's alert. The model call is a few milliseconds of a batch dominated by feature
+  building, so there is nothing for ONNX to win.
+
+**Measured**, 120 trucks coming online over a minute with the challenger in shadow: about 39 readouts a second
+sustained, 0 sequence gaps, the queue peaking at 65 trucks and draining, and a scoring batch of about 39 trucks
+taking 0.8 s at the median and 2.3 s at the 95th percentile. Features are rebuilt from each truck's full history
+on every batch, which keeps live scores identical to offline ones; loading only the window the features need is
+the next optimisation, with the parity test as its guard.
 
 ## Run it
 
@@ -151,7 +204,21 @@ uv run predmaint gateway                               # OPC UA to Sparkplug B
 ```
 
 Or everything in containers: `docker compose --profile plant up -d --build`. The API is at http://localhost:8010
-(interactive docs at `/docs`), the twins at http://localhost:8081/shells.
+(interactive docs at `/docs`), the twins at http://localhost:8081/shells, the dashboard at http://localhost:3001
+and Prometheus at http://localhost:9090.
+
+The model lifecycle:
+
+```bash
+uv run predmaint simulate --trucks 120 --stagger 60 --drift-after 100 --drift-factor 3   # recalibrate a counter
+curl localhost:8010/monitoring/drift          # the verdict; /monitoring/report is the HTML report
+uv run predmaint skew                         # training against serving skew of the published splits
+uv run dagster job execute -m predmaint.pipeline.definitions -j retrain   # or start drift_sensor in the UI
+uv run predmaint export --alias challenger    # serving picks it up and scores it in shadow
+uv run predmaint promote --dry-run            # the gate's verdict and reasons
+uv run predmaint rollback                     # put the previous champion back
+uv sync --group onnx && uv run predmaint onnx-eval
+```
 
 Checks: `uv run pytest`, `uv run ruff check .`, `uv run mypy`.
 

@@ -1,0 +1,45 @@
+groups:
+  - name: predmaint
+    rules:
+      - alert: PlatformDown
+        expr: up{job="predmaint"} == 0
+        for: 1m
+        annotations:
+          summary: The platform API is not answering /metrics.
+
+      - alert: ModelDrift
+        expr: predmaint_drift_detected == 1
+        for: 2m
+        labels: {action: retrain}
+        annotations:
+          summary: "The served population or the model's output has shifted; a retraining candidate."
+
+      - alert: FeatureShift
+        expr: predmaint_feature_shift_detected == 1
+        for: 2m
+        labels: {action: investigate}
+        annotations:
+          summary: "Some features shifted while the fleet did not: check sensors and data before retraining."
+
+      - alert: ScoringSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(predmaint_scoring_batch_seconds_bucket[5m]))) > 1
+        for: 5m
+        annotations:
+          summary: 95% of scoring batches should finish within a second.
+
+      - alert: ScoringBacklog
+        expr: predmaint_scoring_queue > 200
+        for: 2m
+        annotations:
+          summary: Trucks are waiting to be scored faster than they are scored.
+
+      - alert: SparkplugSequenceGaps
+        expr: increase(predmaint_sparkplug_sequence_gaps_total[5m]) > 0
+        annotations:
+          summary: Messages from an edge node were lost between the gateway and the platform.
+
+      - alert: TwinUpdatesFailing
+        expr: increase(predmaint_twin_failures_total[5m]) > 0
+        for: 5m
+        annotations:
+          summary: The AAS repository is rejecting or missing Health updates.

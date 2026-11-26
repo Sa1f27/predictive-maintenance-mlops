@@ -1,7 +1,8 @@
 """
-Train every model, log each run to MLflow, register the best on validation cost, and promote it to `champion` only
-if it beats the current champion. Otherwise it becomes the `challenger`, so a worse retrain never replaces
-production silently. The test set is scored for the record but never used to choose anything.
+Train every model, log each run to MLflow and register the best on validation cost. The very first model becomes
+`champion`; every later one becomes `challenger` and has to earn promotion through the gate in `promotion.py`
+(better offline, then proven in shadow on live traffic), so a retrain never replaces production by itself.
+The test set is scored for the record but never used to choose anything.
 """
 
 import json
@@ -82,8 +83,7 @@ def train_all() -> Outcome:
 
     client = mlflow.MlflowClient()
     version = str(info.registered_model_version)
-    current = registry.champion_cost(client)
-    alias = "champion" if current is None or report.validation_cost < current else "challenger"
+    alias = "champion" if registry.champion_cost(client) is None else "challenger"
     client.set_registered_model_alias(registry.MODEL_NAME, alias, version)
 
     reports_dir = settings.data_dir / "reports"
