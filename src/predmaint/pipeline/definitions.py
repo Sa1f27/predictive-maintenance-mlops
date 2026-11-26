@@ -10,6 +10,7 @@ from predmaint.data.download import download_all
 from predmaint.data.manifest import DATASET_DOI, LICENCE
 from predmaint.data.prepare import prepare_all
 from predmaint.features.datasets import LANDMARKS_PER_VEHICLE, SEED, build_all
+from predmaint.models.train import train_all
 
 FEATURES_DIR = settings.data_dir / "features"
 
@@ -48,4 +49,25 @@ def feature_tables() -> dg.MaterializeResult[None]:
     )
 
 
-defs = dg.Definitions(assets=[raw_dataset, validated_tables, feature_tables])
+@dg.asset(
+    group_name="models",
+    deps=[feature_tables],
+    description="Four models compared; the best on validation cost is registered in MLflow and promoted if it "
+    "beats the current champion.",
+)
+def warning_model() -> dg.MaterializeResult[None]:
+    outcome = train_all()
+    best = next(r for r in outcome.reports if r.model == outcome.best)
+    return dg.MaterializeResult(
+        metadata={
+            "best_model": outcome.best,
+            "registry_version": outcome.version,
+            "alias": outcome.alias,
+            "validation_cost": dg.MetadataValue.float(best.validation_cost),
+            "test_saving": dg.MetadataValue.float(best.test_saving),
+            "c_index": dg.MetadataValue.float(best.c_index),
+        },
+    )
+
+
+defs = dg.Definitions(assets=[raw_dataset, validated_tables, feature_tables, warning_model])

@@ -10,14 +10,20 @@ dependencies = [
   "dagster-webserver>=1.13.31",
   "duckdb>=2.0.1",
   "httpx>=0.28.1",
+  "joblib>=1.5",
+  "lightgbm>=4.7.0",
+  "mlflow>=3.18.0",
   "pandera[polars]>=0.36.0",
   "polars>=2.2.0",
   "pyarrow>=26.0.1",
   "pydantic>=2.14.4",
   "pydantic-settings>=2.16.3",
   "rich>=15.0.0",
+  "scikit-learn>=1.9.1",
+  "scikit-survival>=0.28.0",
   "truststore>=0.10.5",
   "typer>=0.29.3",
+  "xgboost>=3.4.1",
 ]
 
 [project.scripts]
@@ -26,8 +32,10 @@ predmaint = "predmaint.cli:app"
 [dependency-groups]
 dev = [
   "mypy>=2.4.1",
+  "pandas-stubs>=3.1.0.261029",
   "pytest>=9.2.0",
   "ruff>=0.17.6",
+  "scipy-stubs>=1.18.1.1",
 ]
 
 [build-system]
@@ -43,10 +51,15 @@ module_name = "predmaint.pipeline.definitions"
 [tool.ruff]
 line-length = 120
 target-version = "py313"
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "N"]
 ignore = ["PLR0913", "PLR2004"]
+
+[tool.ruff.lint.isort]
+# Explicit, so import order is identical on every machine and in CI.
+known-first-party = ["predmaint"]
 
 [tool.ruff.lint.per-file-ignores]
 # Each command imports its own code when it runs, so `predmaint --help` stays instant.
@@ -59,7 +72,7 @@ packages = ["predmaint"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["dagster.*", "pandera.*"]
+module = ["dagster.*", "pandera.*", "sklearn.*", "sksurv.*", "joblib.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
