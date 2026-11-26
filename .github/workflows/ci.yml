@@ -33,5 +33,18 @@ jobs:
           docker run --rm predmaint:2 --help
           docker run --rm --entrypoint python predmaint:2 -c \
             "import predmaint.serving.api, predmaint.edge.gateway, predmaint.edge.simulator, predmaint.twin.aas"
+      - name: Dashboard
+        run: docker build -t predmaint-dashboard:2 frontend  # npm ci, strict typecheck and production build
       - name: Compose file
         run: docker compose --profile plant config -q
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the whole history, not only the last commit
+      - name: Scan every commit for secrets
+        run: >
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1
+          git /repo --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore

@@ -1,6 +1,6 @@
 # The live plant.
 #   docker compose up -d                        infrastructure and monitoring, for running the Python services locally
-#   docker compose --profile plant up -d        everything: simulator, gateway and platform as containers too
+#   docker compose --profile plant up -d        everything: simulator, gateway, platform and dashboard (port 8088)
 # The plant profile mounts ./data: run `predmaint prepare` and `predmaint export` first.
 name: predmaint
 
@@ -80,6 +80,14 @@ services:
     command: ["simulate", "--trucks", "40", "--interval", "1.0"]
     ports: ["4840:4840"]
     volumes: ["./data/processed:/data/processed:ro"]
+
+  dashboard:
+    build: ./frontend
+    image: predmaint-dashboard:2
+    profiles: [plant]
+    ports: ["8088:8080"]
+    depends_on:
+      platform: {condition: service_healthy}
 
   gateway:
     <<: *app

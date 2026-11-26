@@ -1,0 +1,3 @@
+# Assessed findings in old commits. Format: commit:file:rule:line (no secret values).
+# A placeholder in the v1 README's curl example ("Authorization: Bearer YOUR_API_KEY").
+48d0d35de6e725c37653d0fff72e11c6e26378f7:README.md:curl-auth-header:176

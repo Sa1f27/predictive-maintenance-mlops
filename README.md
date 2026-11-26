@@ -3,8 +3,9 @@
 Predicting failures of an engine component across a fleet of SCANIA trucks: when it will fail, how sure the model
 is, what the alert is worth in maintenance cost, and why it fired.
 
-> Version 2 is being rebuilt on real fleet data. Done so far: the verified data pipeline, the models, the live
-> plant, and monitoring with a gated retraining loop. Next: a maintenance copilot, then the dashboard.
+> Version 2, rebuilt on real fleet data: a verified data pipeline, survival models scored in maintenance cost, a
+> live plant on industrial standards, monitoring with a gated retraining loop, a maintenance copilot with an MCP
+> server, and a dashboard for planners.
 
 ## Results
 
@@ -177,6 +178,51 @@ taking 0.8 s at the median and 2.3 s at the 95th percentile. Features are rebuil
 on every batch, which keeps live scores identical to offline ones; loading only the window the features need is
 the next optimisation, with the parity test as its guard.
 
+## The dashboard
+
+A React app for the people who plan maintenance, served by nginx next to the API:
+
+- **Fleet**: every truck's risk within 48 steps, its recommended action and its 90% window set, live, filterable
+  by action.
+- **Truck**: the risk over time, the probability of each failure window, the expected cost of every possible
+  decision (why this action and not the next one), the drivers in plain words, and the truck's Asset
+  Administration Shell as stored in BaSyx.
+- **Workshop plan**: given N free slots, the trucks that save the most expected cost by coming in now, and what is
+  left uncovered.
+- **Score a file**: upload readouts and specifications in SCANIA's published CSV format and get every truck
+  scored at its last readout, with the drivers and a CSV download. Twelve held-out test trucks are one click away.
+- **Models and drift**: champion against challenger, the promotion gate check by check with a promote button that
+  only works when every check passes, and the drift verdict with the most shifted features.
+- **Copilot**: questions in plain language (below).
+
+The decision arithmetic lives in one Python module used by the API, the copilot and the dashboard alike, so the
+three can never disagree.
+
+## Maintenance copilot and MCP server
+
+Six read-only tools over the live platform: fleet overview, truck status, explain a decision (the expected cost of
+every action under SCANIA's cost matrix), plan the workshop, drift status and model status. They are defined once
+and served two ways:
+
+- **A copilot** (`POST /copilot`, `predmaint ask`, the dashboard's Copilot page): a tool-calling agent over any
+  OpenAI-compatible API, DeepSeek by default. The system prompt requires every number to come from a tool result,
+  and every answer comes back with its full tool trace so each figure can be checked. Asked "Which three trucks
+  need attention most, and why the top one?", it called five tools and answered with the trucks, their risk, the
+  cost comparison (6.61 to send truck 29171 in now against 310.65 for doing nothing) and the drivers; asked about
+  tomorrow's weather, it said it has no tool for that.
+- **An MCP server** (`predmaint mcp`): the same tools, plus the cost matrix as a resource, for Claude Desktop,
+  Claude Code or any MCP client. Tested over stdio with the official client.
+
+The language model never touches the database or the API directly, and nothing it can call changes the fleet, the
+models or the data. Tests run the agent loop against a scripted model, so CI needs no key.
+
+## Security
+
+Secrets live only in environment variables or a gitignored `.env` (see `.env.example`) and are typed as
+`SecretStr`, so they never appear in logs or errors. Every push is scanned across the whole history by gitleaks in
+CI, and a pre-commit hook runs the same scan before each commit. The dashboard is served with a strict Content
+Security Policy, and nginx and the platform image run as non-root users. See [SECURITY.md](SECURITY.md).
+
 ## Run it
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
@@ -203,9 +249,22 @@ uv run predmaint simulate --trucks 40 --interval 1.0   # OPC UA server on port 4
 uv run predmaint gateway                               # OPC UA to Sparkplug B
 ```
 
-Or everything in containers: `docker compose --profile plant up -d --build`. The API is at http://localhost:8010
-(interactive docs at `/docs`), the twins at http://localhost:8081/shells, the dashboard at http://localhost:3001
-and Prometheus at http://localhost:9090.
+The dashboard, against the running platform:
+
+```bash
+cd frontend && npm ci && npm run dev         # http://localhost:5173
+```
+
+Or everything in containers: `docker compose --profile plant up -d --build`, with the dashboard at
+http://localhost:8088. The API is at http://localhost:8010 (interactive docs at `/docs`), the twins at
+http://localhost:8081/shells, Grafana at http://localhost:3001 and Prometheus at http://localhost:9090.
+
+The copilot needs a key: copy `.env.example` to `.env` and set `PREDMAINT_LLM_API_KEY`. Then
+`uv run predmaint ask "Which trucks should come in this week?"`, or connect an MCP client to `uv run predmaint mcp`:
+
+```json
+{ "mcpServers": { "predmaint": { "command": "uv", "args": ["run", "--directory", "/path/to/repo", "predmaint", "mcp"] } } }
+```
 
 The model lifecycle:
 

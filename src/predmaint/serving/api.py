@@ -7,9 +7,10 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import asdict
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException
+import httpx
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -17,8 +18,12 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
 from predmaint.config import settings
+from predmaint.copilot.agent import Copilot, default_client
+from predmaint.copilot.tools import FleetTools
 from predmaint.data.schema import SENSOR_COLUMNS, SPEC_COLUMNS
+from predmaint.models import promotion
 from predmaint.monitoring.report import render
+from predmaint.serving import decisions, upload
 from predmaint.serving.platform import Platform
 from predmaint.serving.predictor import Predictor
 from predmaint.serving.store import Store, to_json
@@ -28,6 +33,11 @@ from predmaint.twin.aas import TwinPublisher
 class ReadoutIn(BaseModel):
     time_step: float = Field(ge=0)
     values: dict[str, float | None] = Field(description="Cumulative counter and histogram values by column name")
+
+
+class Question(BaseModel):
+    question: str = Field(min_length=2, max_length=2000)
+    history: list[dict[str, Any]] = Field(default_factory=list, description="Earlier user and assistant turns")
 
 
 class VehicleIn(BaseModel):
@@ -131,6 +141,24 @@ async def drift_report() -> str:
     return await asyncio.to_thread(render, platform.monitor, platform.predictor.version)
 
 
+@app.post("/copilot")
+async def copilot(body: Question) -> dict[str, Any]:
+    """Ask the maintenance copilot. The answer comes with every tool call it made and that call's result."""
+    if getattr(app.state, "copilot", None) is None:
+        try:
+            client = default_client()
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        # The copilot reads through the public API, the same way an MCP client would.
+        app.state.copilot = Copilot(client, FleetTools(f"http://127.0.0.1:{settings.api_port}"))
+    agent: Copilot = app.state.copilot
+    history = [m for m in body.history if m.get("role") in {"user", "assistant"}][-10:]
+    try:
+        return (await agent.ask(body.question, history)).as_dict()
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"the language model did not answer: {exc.__class__.__name__}") from exc
+
+
 @app.get("/fleet")
 async def fleet() -> list[dict[str, Any]]:
     return list(to_json(await _platform().store.fleet()))
@@ -142,6 +170,86 @@ async def vehicle(vehicle_id: int) -> dict[str, Any]:
     if info is None:
         raise HTTPException(404, f"vehicle {vehicle_id} is not known")
     return dict(to_json(info))
+
+
+@app.get("/vehicles/{vehicle_id}/decision")
+async def vehicle_decision(vehicle_id: int) -> dict[str, Any]:
+    """The expected cost of every possible decision for this truck, and which one is recommended."""
+    info = await _platform().store.vehicle(vehicle_id)
+    if info is None or not info["predictions"]:
+        raise HTTPException(404, f"vehicle {vehicle_id} has not been assessed")
+    return {"vehicle_id": vehicle_id, **decisions.explain(list(info["predictions"][-1]["window_probs"]))}
+
+
+@app.get("/workshop/plan")
+async def workshop_plan(slots: int = Query(10, ge=0, le=500)) -> dict[str, Any]:
+    """Fill this many workshop slots with the trucks where acting now saves the most expected cost."""
+    return decisions.plan(list(to_json(await _platform().store.fleet())), slots)
+
+
+@app.post("/score/upload")
+async def score_upload(
+    readouts: Annotated[UploadFile, File(description="SCANIA operational readouts CSV")],
+    specifications: Annotated[UploadFile, File(description="SCANIA specifications CSV")],
+) -> dict[str, Any]:
+    """Score trucks from files in SCANIA's published format, each at its last readout. Nothing is stored."""
+    try:
+        table, specs = upload.parse(await readouts.read(), await specifications.read())
+    except upload.UploadError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    predictor = _platform().predictor
+    scores = await asyncio.to_thread(predictor.score, table, specs)
+    return {
+        "model_version": predictor.version,
+        "trucks": len(scores),
+        "readouts": table.height,
+        "scores": [
+            {
+                **asdict(s),
+                "recommended_action": decisions.ACTIONS[s.alert_window],
+                "likely_windows": [decisions.WINDOWS[k] for k in s.window_set],
+                "expected_saving_against_no_action": decisions.explain(s.window_probs)[
+                    "expected_saving_against_no_action"
+                ],
+            }
+            for s in sorted(scores, key=lambda s: -s.risk_48)
+        ],
+    }
+
+
+@app.get("/models/gate")
+async def promotion_gate() -> dict[str, Any]:
+    """The promotion gate's verdict on the current challenger, with its reasons. Changes nothing."""
+    try:
+        evidence = await asyncio.to_thread(promotion.gather)
+    except Exception as exc:
+        raise HTTPException(503, f"no challenger to judge, or the registry is unavailable: {exc}") from exc
+    decision = promotion.decide(evidence)
+    return {
+        "evidence": asdict(evidence),
+        "promote": decision.promote,
+        "checks": [asdict(c) for c in decision.checks],
+        "reasons": decision.reasons,
+    }
+
+
+@app.post("/models/promote")
+async def promote() -> dict[str, Any]:
+    """Promote the challenger only if it passes the gate; serving reloads the new champion within seconds."""
+    try:
+        evidence = await asyncio.to_thread(promotion.gather)
+    except Exception as exc:
+        raise HTTPException(503, f"no challenger to judge, or the registry is unavailable: {exc}") from exc
+    decision = promotion.decide(evidence)
+    if not decision.promote:
+        raise HTTPException(409, {"promote": False, "reasons": decision.reasons})
+    await asyncio.to_thread(promotion.promote, evidence)
+    return {
+        "promote": True,
+        "champion": evidence.challenger,
+        "previous": evidence.champion,
+        "reasons": decision.reasons,
+    }
 
 
 @app.put("/vehicles/{vehicle_id}", status_code=204)

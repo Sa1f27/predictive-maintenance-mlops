@@ -28,3 +28,4 @@ def test_fewer_alerts_is_not_blocked_and_reasons_are_given() -> None:
     decision = decide(replace(GOOD, alert_rate_change=-0.2))
     assert decision.promote
     assert any("validation cost" in r for r in decision.reasons)
+    assert [c.name for c in decision.checks] == ["cost", "shadow", "workshop load", "agreement"]

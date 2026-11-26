@@ -173,3 +173,9 @@ cython_debug/
 /mlartifacts/
 /.dagster/
 .venv/
+
+# Secrets stay local, at any depth; .env.example documents the variables
+.env.*
+!.env.example
+*.pem
+*.key

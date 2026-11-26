@@ -39,28 +39,50 @@ class Evidence:
 
 
 @dataclass(frozen=True)
+class Check:
+    name: str
+    passed: bool | None  # None: shown for information, not part of the decision
+    detail: str
+
+
+@dataclass(frozen=True)
 class Decision:
     promote: bool
-    reasons: list[str] = field(default_factory=list)
+    checks: list[Check] = field(default_factory=list)
+
+    @property
+    def reasons(self) -> list[str]:
+        return [c.detail for c in self.checks]
 
 
 def decide(e: Evidence, min_shadow: int = MIN_SHADOW, max_alert_increase: float = MAX_ALERT_RATE_INCREASE) -> Decision:
-    reasons = []
     cost_ok = e.challenger_cost < e.champion_cost
-    reasons.append(
-        f"validation cost {e.challenger_cost:,.0f} against the champion's {e.champion_cost:,.0f}: "
-        + ("lower" if cost_ok else "not lower")
-    )
-    shadow_ok = e.shadow_assessments >= min_shadow
-    reasons.append(f"{e.shadow_assessments} shadow assessments, {min_shadow} required")
-    load_ok = e.alert_rate_change is not None and e.alert_rate_change <= max_alert_increase
+    checks = [
+        Check(
+            "cost",
+            cost_ok,
+            f"validation cost {e.challenger_cost:,.0f} against the champion's {e.champion_cost:,.0f}: "
+            + ("lower" if cost_ok else "not lower"),
+        ),
+        Check(
+            "shadow",
+            e.shadow_assessments >= min_shadow,
+            f"{e.shadow_assessments} shadow assessments, {min_shadow} required",
+        ),
+    ]
     if e.alert_rate_change is None:
-        reasons.append("no shadow alert rate to compare")
+        checks.append(Check("workshop load", False, "no shadow alert rate to compare"))
     else:
-        reasons.append(f"workshop alert rate change {e.alert_rate_change:+.1%}, at most {max_alert_increase:+.0%}")
+        checks.append(
+            Check(
+                "workshop load",
+                e.alert_rate_change <= max_alert_increase,
+                f"workshop alert rate change {e.alert_rate_change:+.1%}, at most {max_alert_increase:+.0%}",
+            )
+        )
     if e.alert_agreement is not None:
-        reasons.append(f"alert agreement with the champion {e.alert_agreement:.1%} (for information)")
-    return Decision(cost_ok and shadow_ok and load_ok, reasons)
+        checks.append(Check("agreement", None, f"alert agreement with the champion {e.alert_agreement:.1%}"))
+    return Decision(all(c.passed for c in checks if c.passed is not None), checks)
 
 
 def _version_cost(client: mlflow.MlflowClient, alias: str) -> tuple[str, float]:

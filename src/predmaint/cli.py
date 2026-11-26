@@ -98,6 +98,27 @@ def skew() -> None:
     typer.echo(f"written to {out}")
 
 
+@app.command()
+def ask(question: str) -> None:
+    """Ask the maintenance copilot about the live fleet (needs the platform running and an LLM key in .env)."""
+    import asyncio
+
+    from predmaint.copilot.agent import Copilot, default_client
+
+    answer = asyncio.run(Copilot(default_client()).ask(question))
+    for call in answer.calls:
+        typer.echo(f"  [{call.name}({', '.join(f'{k}={v}' for k, v in call.arguments.items())})]")
+    typer.echo(answer.text)
+
+
+@app.command()
+def mcp(transport: str = "stdio", port: int = 8020) -> None:
+    """Serve the fleet tools over the Model Context Protocol (stdio for desktop clients, or streamable-http)."""
+    from predmaint.copilot import mcp_server
+
+    mcp_server.run(transport, port)
+
+
 @app.command("onnx-eval")
 def onnx_eval() -> None:
     """Compare the champion under ONNX Runtime with LightGBM: alert parity and latency (needs `--group onnx`)."""
@@ -151,6 +172,7 @@ def serve(host: str = "127.0.0.1", port: int = 8010) -> None:
     import uvicorn
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings.api_port = port  # the copilot reads the API it runs in over loopback
     server = uvicorn.Server(uvicorn.Config("predmaint.serving.api:app", host=host, port=port, log_level="info"))
     # psycopg's async driver needs the selector loop; it is the default everywhere but Windows.
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None

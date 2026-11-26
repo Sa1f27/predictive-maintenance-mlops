@@ -1,0 +1,27 @@
+# Rendered at start-up by the nginx image (envsubst), so the upstreams come from the environment.
+server {
+    listen 8080;
+    server_tokens off;
+    root /usr/share/nginx/html;
+    client_max_body_size 30m;  # uploads: two CSVs of up to 25 MB
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+
+    location /api/ {
+        proxy_pass http://${PREDMAINT_API_UPSTREAM}/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 180s;  # the copilot can take a while
+    }
+
+    location /aas/ {
+        proxy_pass http://${PREDMAINT_AAS_UPSTREAM}/;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
