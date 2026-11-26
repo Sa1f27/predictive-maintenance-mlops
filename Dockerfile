@@ -2,6 +2,8 @@
 # Data and the exported model bundle are mounted at /data, never baked in.
 
 FROM python:3.13-slim-trixie AS build
+# ecos (via scikit-survival) has no Linux wheel for Python 3.13 and compiles from source; the compiler stays here.
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.13.3 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app

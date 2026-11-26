@@ -2,8 +2,8 @@
 __pycache__/
 *.py[cod]
 *$py.class
-mlartifacts/
-mlruns/
+/mlartifacts/
+/mlruns/
 logs/
 
 # C extensions
@@ -165,11 +165,11 @@ cython_debug/
 #.idea/
 
 # Local working notes, never committed
-TODO.md
+/TODO.md
 
 # Data and run output, never committed
-data/
-mlruns/
-mlartifacts/
-.dagster/
+/data/
+/mlruns/
+/mlartifacts/
+/.dagster/
 .venv/
