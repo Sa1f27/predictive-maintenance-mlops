@@ -1,0 +1,67 @@
+[project]
+name = "predmaint"
+version = "2.0.0.dev0"
+description = "Predictive maintenance on real fleet data: survival models, cost-aware alerts and an Industrie 4.0 data path."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "dagster>=1.13.31",
+  "dagster-webserver>=1.13.31",
+  "duckdb>=2.0.1",
+  "httpx>=0.28.1",
+  "pandera[polars]>=0.36.0",
+  "polars>=2.2.0",
+  "pyarrow>=26.0.1",
+  "pydantic>=2.14.4",
+  "pydantic-settings>=2.16.3",
+  "rich>=15.0.0",
+  "truststore>=0.10.5",
+  "typer>=0.29.3",
+]
+
+[project.scripts]
+predmaint = "predmaint.cli:app"
+
+[dependency-groups]
+dev = [
+  "mypy>=2.4.1",
+  "pytest>=9.2.0",
+  "ruff>=0.17.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/predmaint"]
+
+[tool.dagster]
+module_name = "predmaint.pipeline.definitions"
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "N"]
+ignore = ["PLR0913", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+# Each command imports its own code when it runs, so `predmaint --help` stays instant.
+"src/predmaint/cli.py" = ["PLC0415"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+packages = ["predmaint"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["dagster.*", "pandera.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
