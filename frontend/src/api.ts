@@ -128,7 +128,16 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+  let response: Response;
+  try {
+    response = await fetch(path, init);
+  } catch {
+    throw new ApiError(0, "The platform API cannot be reached. Is `predmaint serve` running?");
+  }
+  // A page instead of JSON means the /api proxy did not reach the platform (it is down or not proxied).
+  if (!(response.headers.get("content-type") ?? "").includes("json")) {
+    throw new ApiError(response.status, "The platform API is not answering on /api. Start it with `predmaint serve`.");
+  }
   if (!response.ok) {
     let detail = response.statusText;
     try {
