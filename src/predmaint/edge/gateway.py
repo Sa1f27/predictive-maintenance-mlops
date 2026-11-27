@@ -63,7 +63,23 @@ async def discover(client: Client) -> tuple[dict[str, TruckNodes], dict[int, dic
     return by_time_node, specs, time_nodes
 
 
+RETRY_S = 3.0
+
+
 async def run(opcua_url: str, mqtt_host: str, mqtt_port: int = 1883) -> None:
+    """
+    Bridge until stopped. If the broker or the OPC UA server goes away, start a new session after a short wait: a new
+    session announces itself again (NBIRTH, DBIRTH), which is how Sparkplug B consumers resynchronise.
+    """
+    while True:
+        try:
+            await _session(opcua_url, mqtt_host, mqtt_port)
+        except (aiomqtt.MqttError, OSError, TimeoutError) as exc:
+            log.warning("session lost (%s: %s); reconnecting in %.0f s", type(exc).__name__, exc, RETRY_S)
+            await asyncio.sleep(RETRY_S)
+
+
+async def _session(opcua_url: str, mqtt_host: str, mqtt_port: int) -> None:
     seq = 0
 
     def next_seq() -> int:

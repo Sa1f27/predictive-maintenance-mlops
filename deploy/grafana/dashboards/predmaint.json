@@ -405,7 +405,7 @@
     {
       "id": 7,
       "type": "stat",
-      "title": "Sequence gaps (1 h)",
+      "title": "Sequence gaps",
       "gridPos": {
         "x": 20,
         "y": 0,
@@ -423,7 +423,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(predmaint_sparkplug_sequence_gaps_total[1h]))",
+          "expr": "sum(increase(predmaint_sparkplug_sequence_gaps_total[$__range]))",
           "legendFormat": "__auto",
           "instant": true,
           "range": false

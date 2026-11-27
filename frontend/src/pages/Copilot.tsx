@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Bot, ChevronRight, Send, Wrench } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, api, type ChatTurn, type ToolCall } from "../api";
+import { Markdown } from "../components/Markdown";
 import { PageHeader } from "../components/Shell";
 
 type Message = ChatTurn & { calls?: ToolCall[]; error?: boolean };
@@ -63,7 +64,10 @@ export function Copilot() {
       ]),
   });
 
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [messages, ask.isPending]);
+  // A block body: scrollIntoView returns a Promise in current browsers, and an effect may only return a cleanup.
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, ask.isPending]);
 
   const send = (question: string) => {
     const q = question.trim();
@@ -103,7 +107,7 @@ export function Copilot() {
             <div key={i} className="flex gap-3">
               <Bot className={`mt-1 size-4 shrink-0 ${m.error ? "text-act" : "text-accent"}`} />
               <div className="min-w-0 max-w-3xl flex-1">
-                <div className={`text-sm leading-relaxed whitespace-pre-wrap ${m.error ? "text-muted" : ""}`}>{m.content}</div>
+                <div className={`text-sm ${m.error ? "text-muted" : ""}`}>{m.error ? m.content : <Markdown>{m.content}</Markdown>}</div>
                 {m.calls && m.calls.length > 0 && <Calls calls={m.calls} />}
               </div>
             </div>

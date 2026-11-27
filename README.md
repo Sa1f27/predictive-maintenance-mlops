@@ -7,6 +7,12 @@ is, what the alert is worth in maintenance cost, and why it fired.
 > live plant on industrial standards, monitoring with a gated retraining loop, a maintenance copilot with an MCP
 > server, and a dashboard for planners.
 
+![The fleet view: every truck's risk within 48 time steps, its cost-optimal workshop action and its 90% window set, live](docs/images/dashboard-fleet.png)
+
+**Stack:** Python 3.13, Polars, LightGBM, scikit-survival, MLflow, Dagster, FastAPI, TimescaleDB, OPC UA, MQTT
+Sparkplug B, Eclipse BaSyx (Asset Administration Shell), Prometheus, Grafana, MCP, React 19, TypeScript, Docker.
+Every picture below is from one live run: 120 held-out test trucks replayed through the plant.
+
 ## Results
 
 Scored with SCANIA's own cost matrix (a missed or late failure costs 200 to 500, an unnecessary workshop check 7 to
@@ -47,6 +53,34 @@ The model was chosen on SCANIA's validation set; the test set was scored once an
   output shifts by 0.46 and 1.02. By the last readout the median histogram 397 total is about 1.4 times the
   training median on test trucks and 3 times on validation trucks, at shorter observed ages. The test saving above
   is measured on these shifted trucks, so it already includes the effect; `predmaint skew` reproduces the table.
+
+## A tour
+
+**For the maintenance planner**
+
+| | |
+| --- | --- |
+| ![Truck detail](docs/images/dashboard-truck.png) | **Truck detail.** Risk over time, the probability of each failure window with the 90% set, the expected cost of every possible decision (why this action and not the next), the drivers in plain words and the truck's digital twin. |
+| ![Workshop plan](docs/images/dashboard-workshop.png) | **Workshop plan.** Given N free slots, the trucks that save the most expected cost by coming in now, and what is left uncovered. |
+| ![Score a file](docs/images/dashboard-upload.png) | **Score a file.** Readouts and specifications in SCANIA's published CSV format in, every truck scored at its last readout out, with drivers and a CSV download. |
+| ![Copilot](docs/images/dashboard-copilot.png) | **Maintenance copilot.** Plain-language questions answered only from the platform's tools, with every tool call shown under the answer so each figure can be checked. |
+
+**For operations**
+
+| | |
+| --- | --- |
+| ![Grafana](docs/images/grafana.png) | **Grafana.** Ingest and scoring rates, batch latency, the queue, alerts per warning window, the riskiest trucks from TimescaleDB, drift, champion against challenger and digital twin updates. |
+| ![Drift report](docs/images/drift-report.png) | **Drift report.** Every monitored feature and the model output against the training reference, with bin-by-bin bars. Here it shows the real shift between SCANIA's training and test trucks. |
+| ![Models and drift](docs/images/dashboard-models.png) | **Models and drift.** Champion and challenger, shadow agreement, the promotion gate check by check, and the most shifted features. |
+
+**For the ML lifecycle**
+
+| | |
+| --- | --- |
+| ![MLflow runs](docs/images/mlflow-runs.png) | **MLflow runs.** Every model's metrics, logged per training run. |
+| ![MLflow registry](docs/images/mlflow-registry.png) | **MLflow registry.** Versions with `champion` and `challenger` aliases; promotion moves the aliases. |
+| ![Dagster](docs/images/dagster-lineage.png) | **Dagster.** The pipeline as assets with lineage, from the verified download to the exported serving bundles; a sensor on drift starts the retraining job. |
+| ![API](docs/images/api-docs.png) | **The API.** FastAPI with interactive docs: fleet, vehicles, decisions, the workshop plan, uploads, models, drift, the copilot and Prometheus metrics. |
 
 ## How the models work
 
@@ -280,6 +314,10 @@ uv sync --group onnx && uv run predmaint onnx-eval
 ```
 
 Checks: `uv run pytest`, `uv run ruff check .`, `uv run mypy`.
+
+## Documentation
+
+[Model card](docs/model_card.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Licence
 

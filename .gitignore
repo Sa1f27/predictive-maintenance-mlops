@@ -179,3 +179,6 @@ cython_debug/
 !.env.example
 *.pem
 *.key
+
+# Scratch state from `dagster dev`
+/.tmp_dagster_home_*/

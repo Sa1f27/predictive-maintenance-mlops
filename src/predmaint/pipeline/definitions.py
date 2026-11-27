@@ -61,8 +61,8 @@ def feature_tables() -> dg.MaterializeResult[None]:
 @dg.asset(
     group_name="models",
     deps=[feature_tables],
-    description="Four models compared; the best on validation cost is registered in MLflow and promoted if it "
-    "beats the current champion.",
+    description="Four models compared; the best on validation cost is registered in MLflow as the challenger. "
+    "Promotion is a separate, gated step.",
 )
 def warning_model() -> dg.MaterializeResult[None]:
     outcome = train_all()

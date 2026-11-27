@@ -38,7 +38,7 @@ def features() -> None:
 
 @app.command()
 def train() -> None:
-    """Train and compare every model, register the best in MLflow and promote it if it beats the champion."""
+    """Train and compare every model and register the best in MLflow as the challenger (the first as champion)."""
     from predmaint.models.train import train_all
 
     outcome = train_all()
