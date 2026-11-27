@@ -119,8 +119,8 @@ export function Models() {
                 <XAxis type="number" stroke="var(--color-faint)" fontSize={11} tickLine={false} axisLine={false} />
                 <YAxis type="category" dataKey="label" width={150} stroke="var(--color-muted)" fontSize={11} tickLine={false} axisLine={false} />
                 <Tooltip
-                  cursor={{ fill: "rgba(255,255,255,0.03)" }}
-                  contentStyle={{ background: "var(--color-raised)", border: "1px solid var(--color-line-strong)", borderRadius: 6, fontSize: 12 }}
+                  cursor={{ fill: "rgba(20,24,38,0.04)" }}
+                  contentStyle={{ background: "#fff", border: "1px solid var(--color-line)", borderRadius: 12, boxShadow: "0 8px 24px rgba(20,24,38,0.08)", fontSize: 12 }}
                   formatter={(v, _n, item) => [num(Number(v), 3), describeFeature(String(item.payload.feature))]}
                 />
                 <Bar dataKey="psi" radius={[0, 3, 3, 0]} isAnimationActive={false}>

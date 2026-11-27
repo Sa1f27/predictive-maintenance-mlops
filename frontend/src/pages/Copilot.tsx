@@ -20,7 +20,7 @@ function Calls({ calls }: { calls: ToolCall[] }) {
   return (
     <div className="mt-3 space-y-1.5">
       {calls.map((c, i) => (
-        <div key={i} className="rounded-md border border-line bg-ink/60">
+        <div key={i} className="rounded-md border border-line bg-raised">
           <button onClick={() => setOpen(open === i ? null : i)} className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-muted hover:text-text">
             <ChevronRight className={`size-3 transition ${open === i ? "rotate-90" : ""}`} />
             <Wrench className="size-3" />
@@ -105,7 +105,7 @@ export function Copilot() {
             </div>
           ) : (
             <div key={i} className="flex gap-3">
-              <Bot className={`mt-1 size-4 shrink-0 ${m.error ? "text-act" : "text-accent"}`} />
+              <Bot className={`mt-1 size-4 shrink-0 ${m.error ? "text-act" : "text-accent-ink"}`} />
               <div className="min-w-0 max-w-3xl flex-1">
                 <div className={`text-sm ${m.error ? "text-muted" : ""}`}>{m.error ? m.content : <Markdown>{m.content}</Markdown>}</div>
                 {m.calls && m.calls.length > 0 && <Calls calls={m.calls} />}
@@ -115,7 +115,7 @@ export function Copilot() {
         )}
         {ask.isPending && (
           <div className="flex items-center gap-3 text-sm text-muted">
-            <Bot className="size-4 animate-pulse text-accent" /> Checking the fleet
+            <Bot className="size-4 animate-pulse text-accent-ink" /> Checking the fleet
           </div>
         )}
         <div ref={end} />
@@ -128,7 +128,7 @@ export function Copilot() {
           placeholder="Ask about a truck, the fleet, workshop capacity or the models"
           className="flex-1 rounded-md border border-line bg-panel px-3.5 py-2.5 text-sm outline-none placeholder:text-faint focus:border-line-strong"
         />
-        <button type="submit" disabled={!draft.trim() || ask.isPending} className="inline-flex items-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-ink disabled:bg-line disabled:text-faint">
+        <button type="submit" disabled={!draft.trim() || ask.isPending} className="inline-flex items-center gap-2 rounded-full bg-night px-5 text-sm font-medium text-white disabled:bg-line disabled:text-faint">
           <Send className="size-4" /> Ask
         </button>
       </form>

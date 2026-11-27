@@ -14,7 +14,7 @@ const components: Components = {
   code: ({ children }) => <code className="num rounded bg-raised px-1 py-0.5 text-[12px]">{children}</code>,
   a: ({ href, children }) =>
     href && /^https?:\/\//.test(href) ? (
-      <a href={href} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+      <a href={href} target="_blank" rel="noreferrer" className="text-accent-ink hover:underline">
         {children}
       </a>
     ) : (

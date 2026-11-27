@@ -30,15 +30,15 @@ export function Workshop() {
               max={Math.max(40, p?.trucks_worth_acting_on ?? 40)}
               value={slots}
               onChange={(e) => setSlots(Number(e.target.value))}
-              className="flex-1 accent-[var(--color-accent)]"
+              className="flex-1 accent-[var(--color-night)]"
             />
             <span className="num w-10 text-right text-xl">{slots}</span>
           </label>
         </div>
         {p && total > 0 && (
           <div className="mt-5">
-            <div className="flex h-3 overflow-hidden rounded-full bg-line">
-              <div className="h-full bg-accent" style={{ width: `${(p.expected_saving_planned / total) * 100}%` }} />
+            <div className="flex h-3 overflow-hidden rounded-full bg-raised">
+              <div className="h-full rounded-full bg-accent" style={{ width: `${(p.expected_saving_planned / total) * 100}%` }} />
             </div>
             <div className="mt-2 flex justify-between text-xs text-muted">
               <span>
@@ -62,12 +62,12 @@ export function Workshop() {
         ) : p.plan.length === 0 ? (
           <Empty>{slots === 0 ? "No slots." : "No truck currently saves anything by coming in early."}</Empty>
         ) : (
-          <div className="-mx-4 -my-4 overflow-x-auto">
+          <div className="-mx-5 -mb-5 overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">
               <thead>
-                <tr className="border-b border-line text-left">
+                <tr className="border-y border-line bg-raised/60 text-left">
                   {["Slot", "Truck", "Expected saving", "Risk within 48 steps", "Recommended action"].map((h) => (
-                    <th key={h} className="label px-4 py-2.5 font-normal">
+                    <th key={h} className="px-5 py-2.5 text-xs font-medium text-muted">
                       {h}
                     </th>
                   ))}
@@ -78,7 +78,7 @@ export function Workshop() {
                   <tr key={t.vehicle_id} className="border-b border-line/60 hover:bg-raised">
                     <td className="num px-4 py-2.5 text-muted">{i + 1}</td>
                     <td className="num px-4 py-2.5">
-                      <Link to={`/trucks/${t.vehicle_id}`} className="hover:text-accent">
+                      <Link to={`/trucks/${t.vehicle_id}`} className="hover:underline">
                         {t.vehicle_id}
                       </Link>
                     </td>

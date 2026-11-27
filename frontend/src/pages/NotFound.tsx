@@ -5,7 +5,7 @@ export function NotFound() {
   return (
     <Empty>
       Nothing here.{" "}
-      <Link to="/" className="text-accent hover:underline">
+      <Link to="/" className="text-accent-ink hover:underline">
         Back to the fleet
       </Link>
     </Empty>

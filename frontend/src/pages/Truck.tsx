@@ -9,9 +9,9 @@ import { ACTION_COLOUR, ACTION_LONG, WINDOW_LONG, WINDOW_SHORT, describeFeature,
 
 const AXIS = { stroke: "var(--color-faint)", fontSize: 11, tickLine: false, axisLine: false } as const;
 const TOOLTIP = {
-  contentStyle: { background: "var(--color-raised)", border: "1px solid var(--color-line-strong)", borderRadius: 6, fontSize: 12 },
+  contentStyle: { background: "#fff", border: "1px solid var(--color-line)", borderRadius: 12, boxShadow: "0 8px 24px rgba(20,24,38,0.08)", fontSize: 12 },
   labelStyle: { color: "var(--color-muted)" },
-  cursor: { fill: "rgba(255,255,255,0.03)" },
+  cursor: { fill: "rgba(20,24,38,0.04)" },
 } as const;
 
 export function Truck() {
@@ -42,7 +42,7 @@ export function Truck() {
       <PageHeader
         title={`Truck ${id}`}
         lead={latest ? `Assessed at time step ${num(latest.time_step)} by model version ${latest.model_version}, from ${predictions.length} assessments so far.` : undefined}
-        aside={<ActionBadge window={latest?.alert_window} />}
+        aside={<div className="scale-125 origin-right"><ActionBadge window={latest?.alert_window} /></div>}
       />
 
       {!latest ? (
@@ -67,15 +67,15 @@ export function Truck() {
                   <AreaChart data={trend} margin={{ top: 6, right: 8, bottom: 0, left: -12 }}>
                     <defs>
                       <linearGradient id="risk" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.35} />
-                        <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0} />
+                        <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.95} />
+                        <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0.45} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid stroke="var(--color-line)" vertical={false} />
                     <XAxis dataKey="step" type="number" domain={["dataMin", "dataMax"]} {...AXIS} tickFormatter={(v: number) => v.toFixed(0)} />
                     <YAxis domain={[0, 1]} {...AXIS} tickFormatter={(v: number) => `${Math.round(v * 100)}%`} />
                     <Tooltip {...TOOLTIP} formatter={(v) => [pct(Number(v), 1), "risk"]} labelFormatter={(l) => `time step ${num(Number(l))}`} />
-                    <Area type="monotone" dataKey="risk" stroke="var(--color-accent)" strokeWidth={2} fill="url(#risk)" isAnimationActive={false} />
+                    <Area type="monotone" dataKey="risk" stroke="var(--color-night)" strokeWidth={2} fill="url(#risk)" isAnimationActive={false} />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
@@ -114,12 +114,12 @@ export function Truck() {
                           <div>
                             <div className={`text-xs ${chosen ? "text-text" : "text-muted"}`}>
                               {c.label}
-                              {chosen && <span className="ml-2 text-accent">lowest</span>}
+                              {chosen && <span className="ml-2 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-text">lowest cost</span>}
                             </div>
                             <div className="mt-1 h-1.5 rounded-full bg-line">
                               <div
                                 className="h-full rounded-full"
-                                style={{ width: `${(c.expected_cost / top) * 100}%`, background: chosen ? "var(--color-accent)" : "var(--color-line-strong)" }}
+                                style={{ width: `${(c.expected_cost / top) * 100}%`, background: chosen ? "var(--color-night)" : "var(--color-line-strong)" }}
                               />
                             </div>
                           </div>

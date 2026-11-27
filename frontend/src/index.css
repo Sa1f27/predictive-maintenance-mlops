@@ -1,55 +1,79 @@
 @import "tailwindcss";
-@import "@fontsource-variable/ibm-plex-sans";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/bricolage-grotesque";
 @import "@fontsource/ibm-plex-mono/400.css";
-@import "@fontsource/ibm-plex-mono/500.css";
 
-/* An instrument panel, not a marketing page: near-black surfaces, one amber accent, colour reserved for risk. */
+/* A light workshop console: cool grey canvas, white work surfaces, deep ink text,
+   one hi-vis lime used as a fill (never as text), colour otherwise reserved for risk. */
 @theme static {
-  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Geist Variable", ui-sans-serif, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
-  --color-ink: #0b0d0e;
-  --color-panel: #111416;
-  --color-raised: #171b1e;
-  --color-line: #23292d;
-  --color-line-strong: #323a40;
-  --color-text: #e6e8e9;
-  --color-muted: #8a9399;
-  --color-faint: #5b646a;
-  --color-accent: #f0a63a;
+  --color-ink: #eceef2;
+  --color-panel: #ffffff;
+  --color-raised: #f4f5f8;
+  --color-line: #e3e6ec;
+  --color-line-strong: #cdd2db;
+  --color-text: #141826;
+  --color-muted: #5c6477;
+  --color-faint: #98a0b0;
+  --color-accent: #c9f03c;
+  --color-accent-ink: #4d6a00;
+  --color-night: #141826;
 
-  --color-ok: #3faf7d;
-  --color-watch: #d6b03f;
-  --color-plan: #e08a3c;
-  --color-act: #e8603f;
-  --color-urgent: #ff4b55;
+  --color-ok: #1c9a68;
+  --color-watch: #d1a10a;
+  --color-plan: #ea7a1c;
+  --color-act: #e0452b;
+  --color-urgent: #c4153b;
 }
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
   }
   body {
     @apply bg-ink text-text font-sans antialiased;
-    font-feature-settings: "ss02", "tnum";
+    font-feature-settings: "tnum";
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
   }
   ::selection {
-    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+    background: var(--color-accent);
+    color: var(--color-text);
   }
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-text);
     outline-offset: 2px;
   }
 }
 
 @utility num {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }
 
 @utility label {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 12px;
   color: var(--color-muted);
+}
+
+/* The fleet mosaic fills in once, on first load. */
+@keyframes tile-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@utility tile-in {
+  animation: tile-in 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile-in {
+    animation: none;
+  }
 }

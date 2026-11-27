@@ -28,12 +28,12 @@ function DropZone({ slot, onFile }: { slot: Slot; onFile: (f: File | null) => vo
       onDragLeave={() => setOver(false)}
       onDrop={onDrop}
       className={`flex cursor-pointer flex-col gap-2 rounded-lg border border-dashed px-4 py-5 transition ${
-        over ? "border-accent bg-accent/5" : "border-line-strong hover:border-muted"
+        over ? "border-night bg-accent/15" : "border-line-strong hover:border-muted"
       }`}
     >
       <input type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
       <div className="flex items-center gap-2 text-sm font-medium">
-        {slot.file ? <FileSpreadsheet className="size-4 text-accent" /> : <UploadCloud className="size-4 text-muted" />}
+        {slot.file ? <FileSpreadsheet className="size-4 text-accent-ink" /> : <UploadCloud className="size-4 text-muted" />}
         {slot.label}
       </div>
       {slot.file ? (
@@ -166,12 +166,12 @@ export function UploadPage() {
               </button>
             }
           >
-            <div className="-mx-4 -my-4 overflow-x-auto">
+            <div className="-mx-5 -mb-5 overflow-x-auto">
               <table className="w-full min-w-[760px] text-sm">
                 <thead>
-                  <tr className="border-b border-line text-left">
+                  <tr className="border-y border-line bg-raised/60 text-left">
                     {["Truck", "Risk within 48 steps", "Recommended action", "Likely windows (90%)", "Expected saving", "Age"].map((h) => (
-                      <th key={h} className="label px-4 py-2.5 font-normal">
+                      <th key={h} className="px-5 py-2.5 text-xs font-medium text-muted">
                         {h}
                       </th>
                     ))}
